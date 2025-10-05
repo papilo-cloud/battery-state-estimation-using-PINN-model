@@ -11,11 +11,11 @@ warnings.filterwarnings('ignore')
 # Configuration
 C_NOMINAL_AH = 1.86
 LR = 5e-5
-EPOCHS = 3000
+EPOCHS = 15000
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"Using device: {DEVICE}\n")
 
-def load_battery_data(filename="B0005_discharge_only.csv"):
+def load_battery_data(filename):
     """Load and prepare battery data"""
     try:
         df = pd.read_csv(filename)
@@ -23,7 +23,7 @@ def load_battery_data(filename="B0005_discharge_only.csv"):
         
         # Data quality checks
         print(f"Data ranges:")
-        print(f"  SoC: {df['SoC'].min():.3f} - {df['SoC'].max():.3f}")
+        print(f"  SoC_CC: {df['SoC_CC'].min():.3f} - {df['SoC_CC'].max():.3f}")
         print(f"  SoH: {df['SoH'].min():.3f} - {df['SoH'].max():.3f}")
         print(f"  SoP: {df['SoP'].min():.3f} - {df['SoP'].max():.3f}")
         print(f"  Current: {df['current_A'].min():.3f} - {df['current_A'].max():.3f} A")
@@ -31,7 +31,7 @@ def load_battery_data(filename="B0005_discharge_only.csv"):
         
         # Filter outliers
         df = df[
-            (df['SoC'] >= 0.0) & (df['SoC'] <= 1.0) &
+            (df['SoC_CC'] >= 0.0) & (df['SoC_CC'] <= 1.0) &
             (df['voltage_V'] > 2.5) & (df['voltage_V'] < 4.5) &
             (df['current_A'] < 0.5) &
             (df['SoH'] > 0.0) & (df['SoH'] <= 1.0) &
@@ -82,7 +82,6 @@ def prepare_data_splits(df):
             temp_norm = (data_df['temperature_C'] - norm_stats['temp_mean']) / (norm_stats['temp_std'] + 1e-8)
             temp_values = temp_norm.values
         else:
-            # temp_norm = np.zeros(len(data_df))
             temp_values = np.zeros(len(data_df))
         
         return {
@@ -90,7 +89,7 @@ def prepare_data_splits(df):
             'current': torch.tensor(i_norm.values, dtype=torch.float32, device=DEVICE),
             'voltage': torch.tensor(v_norm.values, dtype=torch.float32, device=DEVICE),
             'temperature': torch.tensor(temp_values, dtype=torch.float32, device=DEVICE),
-            'soc': torch.tensor(data_df['SoC'].values, dtype=torch.float32, device=DEVICE),
+            'soc': torch.tensor(data_df['SoC_CC'].values, dtype=torch.float32, device=DEVICE),
             'soh': torch.tensor(data_df['SoH'].values, dtype=torch.float32, device=DEVICE),
             'sop': torch.tensor(data_df['SoP'].values, dtype=torch.float32, device=DEVICE),
             'time_raw': torch.tensor(data_df['time_s'].values, dtype=torch.float32, device=DEVICE),
@@ -298,8 +297,94 @@ def calculate_metrics(y_true, y_pred, name=""):
     
     return {'MAE': mae, 'RMSE': rmse, 'R²': r2, 'MAPE': mape, 'Max_Error': max_error}
 
+# def evaluate_and_visualize(model, train_data, val_data, test_data):
+#     """Evaluate model and create visualizations"""
+#     model.eval()
+    
+#     with torch.no_grad():
+#         # Predictions
+#         soc_train, soh_train, sop_train = model(
+#             train_data['time'], train_data['current'],
+#             train_data['voltage'], train_data['temperature']
+#         )
+#         soc_val, soh_val, sop_val = model(
+#             val_data['time'], val_data['current'],
+#             val_data['voltage'], val_data['temperature']
+#         )
+#         soc_test, soh_test, sop_test = model(
+#             test_data['time'], test_data['current'],
+#             test_data['voltage'], test_data['temperature']
+#         )
+    
+#     # Calculate metrics for all datasets and states
+#     print("="*70)
+#     print("PERFORMANCE METRICS")
+#     print("="*70)
+    
+#     for dataset_name, true_data, pred_soc, pred_soh, pred_sop in [
+#         ("TRAIN", train_data, soc_train, soh_train, sop_train),
+#         ("VALIDATION", val_data, soc_val, soh_val, sop_val),
+#         ("TEST", test_data, soc_test, soh_test, sop_test)
+#     ]:
+#         print(f"\n{dataset_name} SET:")
+        
+#         soc_metrics = calculate_metrics(true_data['soc'], pred_soc, "SoC")
+#         print(f"  SoC  - RMSE: {soc_metrics['RMSE']:.4f}, MAE: {soc_metrics['MAE']:.4f}, "
+#               f"R²: {soc_metrics['R²']:.4f}, MAPE: {soc_metrics['MAPE']:.2f}%")
+        
+#         soh_metrics = calculate_metrics(true_data['soh'], pred_soh, "SoH")
+#         print(f"  SoH  - RMSE: {soh_metrics['RMSE']:.4f}, MAE: {soh_metrics['MAE']:.4f}, "
+#               f"R²: {soh_metrics['R²']:.4f}, MAPE: {soh_metrics['MAPE']:.2f}%")
+        
+#         sop_metrics = calculate_metrics(true_data['sop'], pred_sop, "SoP")
+#         print(f"  SoP  - RMSE: {sop_metrics['RMSE']:.4f}, MAE: {sop_metrics['MAE']:.4f}, "
+#               f"R²: {sop_metrics['R²']:.4f}, MAPE: {sop_metrics['MAPE']:.2f}%")
+    
+#     # Create visualization (only for test set)
+#     fig, axes = plt.subplots(3, 1, figsize=(14, 12))
+    
+#     time_test = test_data['time_raw'].cpu().numpy()
+    
+#     # SoC plot
+#     axes[0].plot(time_test, test_data['soc'].cpu().numpy(), 'b-', 
+#                 label='True SoC', linewidth=2.5, alpha=0.8)
+#     axes[0].plot(time_test, soc_test.cpu().numpy(), 'r--', 
+#                 label='PINN SoC', linewidth=2.5)
+#     axes[0].set_title(f'State of Charge Estimation (R² = {soc_metrics["R²"]:.3f})', fontsize=14)
+#     axes[0].set_ylabel('SoC', fontsize=12)
+#     axes[0].legend(fontsize=11)
+#     axes[0].grid(True, alpha=0.3)
+    
+#     # SoH plot
+#     axes[1].plot(time_test, test_data['soh'].cpu().numpy(), 'b-', 
+#                 label='True SoH', linewidth=2.5, alpha=0.8)
+#     axes[1].plot(time_test, soh_test.cpu().numpy(), 'r--', 
+#                 label='PINN SoH', linewidth=2.5)
+#     axes[1].set_title(f'State of Health Estimation (R² = {soh_metrics["R²"]:.3f})', fontsize=14)
+#     axes[1].set_ylabel('SoH', fontsize=12)
+#     axes[1].legend(fontsize=11)
+#     axes[1].grid(True, alpha=0.3)
+    
+#     # SoP plot
+#     axes[2].plot(time_test, test_data['sop'].cpu().numpy(), 'b-', 
+#                 label='True SoP', linewidth=2.5, alpha=0.8)
+#     axes[2].plot(time_test, sop_test.cpu().numpy(), 'r--', 
+#                 label='PINN SoP', linewidth=2.5)
+#     axes[2].set_title(f'State of Power Estimation (R² = {sop_metrics["R²"]:.3f})', fontsize=14)
+#     axes[2].set_xlabel('Time (s)', fontsize=12)
+#     axes[2].set_ylabel('SoP', fontsize=12)
+#     axes[2].legend(fontsize=11)
+#     axes[2].grid(True, alpha=0.3)
+    
+#     plt.tight_layout()
+#     plt.savefig('pinn_multistate_results.png', dpi=300, bbox_inches='tight')
+#     print("\nPlot saved as 'pinn_multistate_results.png'")
+#     plt.show()
+    
+#     return soc_metrics, soh_metrics, sop_metrics
+
 def evaluate_and_visualize(model, train_data, val_data, test_data):
-    """Evaluate model and create visualizations"""
+    """Evaluate model and create visualizations (each state saved as separate image)."""
     model.eval()
     
     with torch.no_grad():
@@ -317,7 +402,7 @@ def evaluate_and_visualize(model, train_data, val_data, test_data):
             test_data['voltage'], test_data['temperature']
         )
     
-    # Calculate metrics for all datasets and states
+    # Calculate metrics
     print("="*70)
     print("PERFORMANCE METRICS")
     print("="*70)
@@ -340,47 +425,47 @@ def evaluate_and_visualize(model, train_data, val_data, test_data):
         sop_metrics = calculate_metrics(true_data['sop'], pred_sop, "SoP")
         print(f"  SoP  - RMSE: {sop_metrics['RMSE']:.4f}, MAE: {sop_metrics['MAE']:.4f}, "
               f"R²: {sop_metrics['R²']:.4f}, MAPE: {sop_metrics['MAPE']:.2f}%")
-    
-    # Create visualization (only for test set)
-    fig, axes = plt.subplots(3, 1, figsize=(14, 12))
-    
+
+    # ---- SEPARATE PLOTS ----
     time_test = test_data['time_raw'].cpu().numpy()
-    
-    # SoC plot
-    axes[0].plot(time_test, test_data['soc'].cpu().numpy(), 'b-', 
-                label='True SoC', linewidth=2.5, alpha=0.8)
-    axes[0].plot(time_test, soc_test.cpu().numpy(), 'r--', 
-                label='PINN SoC', linewidth=2.5)
-    axes[0].set_title(f'State of Charge Estimation (R² = {soc_metrics["R²"]:.3f})', fontsize=14)
-    axes[0].set_ylabel('SoC', fontsize=12)
-    axes[0].legend(fontsize=11)
-    axes[0].grid(True, alpha=0.3)
-    
-    # SoH plot
-    axes[1].plot(time_test, test_data['soh'].cpu().numpy(), 'b-', 
-                label='True SoH', linewidth=2.5, alpha=0.8)
-    axes[1].plot(time_test, soh_test.cpu().numpy(), 'r--', 
-                label='PINN SoH', linewidth=2.5)
-    axes[1].set_title(f'State of Health Estimation (R² = {soh_metrics["R²"]:.3f})', fontsize=14)
-    axes[1].set_ylabel('SoH', fontsize=12)
-    axes[1].legend(fontsize=11)
-    axes[1].grid(True, alpha=0.3)
-    
-    # SoP plot
-    axes[2].plot(time_test, test_data['sop'].cpu().numpy(), 'b-', 
-                label='True SoP', linewidth=2.5, alpha=0.8)
-    axes[2].plot(time_test, sop_test.cpu().numpy(), 'r--', 
-                label='PINN SoP', linewidth=2.5)
-    axes[2].set_title(f'State of Power Estimation (R² = {sop_metrics["R²"]:.3f})', fontsize=14)
-    axes[2].set_xlabel('Time (s)', fontsize=12)
-    axes[2].set_ylabel('SoP', fontsize=12)
-    axes[2].legend(fontsize=11)
-    axes[2].grid(True, alpha=0.3)
-    
+
+    # SoC Plot
+    plt.figure(figsize=(10, 5))
+    plt.plot(time_test, test_data['soc'].cpu().numpy(), 'b-', label='True SoC', linewidth=2)
+    plt.plot(time_test, soc_test.cpu().numpy(), 'r--', label='Predicted SoC', linewidth=2)
+    plt.title(f'State of Charge (SoC) Estimation\nR² = {soc_metrics["R²"]:.3f}', fontsize=14)
+    plt.xlabel('Time (s)'); plt.ylabel('SoC')
+    plt.legend(); plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig('pinn_multistate_results.png', dpi=300, bbox_inches='tight')
-    print("\nPlot saved as 'pinn_multistate_results.png'")
-    plt.show()
+    plt.savefig('soc_estimation.png', dpi=300)
+    print("Saved: soc_estimation.png")
+    plt.close()
+
+    # SoH Plot
+    plt.figure(figsize=(10, 5))
+    plt.plot(time_test, test_data['soh'].cpu().numpy(), 'b-', label='True SoH', linewidth=2)
+    plt.plot(time_test, soh_test.cpu().numpy(), 'r--', label='Predicted SoH', linewidth=2)
+    plt.title(f'State of Health (SoH) Estimation\nR² = {soh_metrics["R²"]:.3f}', fontsize=14)
+    plt.xlabel('Time (s)'); plt.ylabel('SoH')
+    plt.legend(); plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig('soh_estimation.png', dpi=300)
+    print("Saved: soh_estimation.png")
+    plt.close()
+
+    # SoP Plot
+    plt.figure(figsize=(10, 5))
+    plt.plot(time_test, test_data['sop'].cpu().numpy(), 'b-', label='True SoP', linewidth=2)
+    plt.plot(time_test, sop_test.cpu().numpy(), 'r--', label='Predicted SoP', linewidth=2)
+    plt.title(f'State of Power (SoP) Estimation\nR² = {sop_metrics["R²"]:.3f}', fontsize=14)
+    plt.xlabel('Time (s)'); plt.ylabel('SoP')
+    plt.legend(); plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig('sop_estimation.png', dpi=300)
+    print("Saved: sop_estimation.png")
+    plt.close()
+
+    print("\n✅ All plots saved separately as: 'soc_estimation.png', 'soh_estimation.png', 'sop_estimation.png'")
     
     return soc_metrics, soh_metrics, sop_metrics
 
@@ -390,7 +475,7 @@ if __name__ == "__main__":
     print("="*70)
     
     # Load data
-    df = load_battery_data("B0005_discharge_only.csv")
+    df = load_battery_data("synthetic_battery_discharge.csv")
     
     if df is not None:
         # Prepare data
